@@ -19,7 +19,7 @@ photos/     exif.py (baca EXIF/XMP), qc.py (blur, eksposur, GPS, GSD, overlap)  
 export.py   ekspor Excel (logbook/ringkasan QC)                                 <- ada
 cli.py      antarmuka baris perintah                                            <- ada
 project/    folder proyek + database SQLite, AOI (KMZ), CRS                     <- ada (1b)
-features/   deteksi & matching fitur                                            <- tahap 2
+features/   pilih pasangan (GPS) ada; deteksi & matching fitur menyusul         <- tahap 2
 sfm/        pose awal, triangulasi, bundle adjustment                           <- tahap 3
 geo/        georeferensi, GCP, transformasi CRS                                 <- tahap 4
 dense/      dense matching → DSM 2.5D                                           <- tahap 5
