@@ -2,7 +2,7 @@
 
 Aplikasi desktop **offline** untuk mengolah foto udara (drone DJI/Autel hobi) menjadi **ortofoto** dan **DSM**, untuk staf GIS di site dengan area kecil (≤ 100 ha). Tujuannya menggantikan alur Agisoft Metashape + logbook Excel dengan satu aplikasi yang mesin fotogrametrinya dibuat sendiri.
 
-> Status: **tahap 1** (baca foto, EXIF, QC) sudah jalan. Tahap berikutnya ada di [docs/roadmap.md](docs/roadmap.md).
+> Status: **tahap 1 dan 1b** (baca foto, EXIF, QC, proyek SQLite, AOI KMZ, CRS bebas) sudah jalan. Tahap berikutnya ada di [docs/roadmap.md](docs/roadmap.md).
 
 ## Pakai (tahap 1)
 
@@ -11,6 +11,15 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\act
 pip install -e ".[dev]"
 seamline qc /path/ke/folder_foto --xlsx hasil_qc.xlsx
 pytest
+```
+
+Proyek (CRS bebas, mis. 32748 atau WKT apa pun):
+
+```bash
+seamline baru lokasi_a.seamline "Lokasi A" --crs 32748
+seamline impor lokasi_a.seamline /path/ke/foto
+seamline aoi lokasi_a.seamline aoi.kmz      # tampil luas (ha) bila CRS terproyeksi
+seamline crs lokasi_a.seamline              # lihat CRS
 ```
 
 QC mengecek: foto blur, terlalu gelap/terang, tanpa GPS, posisi duplikat, serta memperkirakan GSD dan overlap dari EXIF/XMP.

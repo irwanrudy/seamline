@@ -18,7 +18,7 @@ Prinsip: tulis versi Python yang benar dulu, ukur, baru pindahkan hot-spot ke C+
 photos/     exif.py (baca EXIF/XMP), qc.py (blur, eksposur, GPS, GSD, overlap)   <- ada
 export.py   ekspor Excel (logbook/ringkasan QC)                                 <- ada
 cli.py      antarmuka baris perintah                                            <- ada
-project/    folder proyek + database SQLite, AOI (KMZ), CRS                     <- tahap 1b
+project/    folder proyek + database SQLite, AOI (KMZ), CRS                     <- ada (1b)
 features/   deteksi & matching fitur                                            <- tahap 2
 sfm/        pose awal, triangulasi, bundle adjustment                           <- tahap 3
 geo/        georeferensi, GCP, transformasi CRS                                 <- tahap 4

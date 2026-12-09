@@ -5,7 +5,7 @@ Tiap tahap selesai bila lolos tes otomatis dan dibandingkan dengan Metashape/ODM
 | # | Tahap | Hasil | Ukuran selesai |
 |---|---|---|---|
 | 1 | Baca foto, EXIF, QC | `seamline qc`, Excel QC | ✅ ada; bandingkan GSD/overlap dengan report Agisoft |
-| 1b | Proyek & AOI | folder proyek, SQLite, impor KMZ, pilih CRS | Buka proyek, daftar foto tersimpan, AOI tampil |
+| 1b | Proyek & AOI | folder proyek, SQLite, impor KMZ, pilih CRS ✅ ada: `seamline baru/impor/aoi/crs`; foto, QC, AOI, CRS tersimpan di `project.db` |
 | 2 | Feature matching | fitur + pasangan foto (pakai GPS untuk memilih tetangga) | Jumlah match per pasangan ≈ Metashape tie points |
 | 3 | SfM + bundle adjustment | pose kamera, titik jarang, kalibrasi | Reprojection error < 1 px; pose ≈ Metashape |
 | 4 | Georeferensi + GCP | collect GCP, transformasi ke CRS pilihan, optimasi | RMSE GCP/checkpoint ≈ Metashape |
