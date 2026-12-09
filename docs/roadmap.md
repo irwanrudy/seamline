@@ -11,11 +11,12 @@ Tiap tahap selesai bila lolos tes otomatis dan dibandingkan dengan Metashape/ODM
 | 4 | Georeferensi + GCP | collect GCP, transformasi ke CRS pilihan, optimasi | RMSE GCP/checkpoint ≈ Metashape |
 | 5 | Dense → DSM 2.5D | `dsm.tif` | Selisih DSM vs Metashape/ODM dalam toleransi GSD |
 | 6 | Ortorektifikasi + mosaik + seamline | `ortofoto.tif`, editor draw patch, update orto | Visual tanpa garis sambungan nyata; selisih dengan Metashape |
-| 7 | Ekspor + serah terima | GeoTIFF/COG, report akurasi, metadata Excel, form serah terima | Paket serah terima lengkap dari satu klik |
+| 7 | Ekspor hasil | `ortofoto.tif` + `dsm.tif` (GeoTIFF/COG, CRS pilihan) | Terbuka benar di ArcGIS/QGIS dengan CRS dan nilai sesuai |
 
 UI Qt dibangun bertahap setelah tahap 3 (viewer foto/peta, collect GCP, editor patch).
 
+Ditunda: paket serah terima (report akurasi, metadata Excel, form serah terima) dan pengganti logbook.
+
 ## Yang dibutuhkan dari Irwan
-- Satu dataset nyata kecil (±100–300 foto) beserta hasil Metashape-nya (orto, DSM, report) sebagai tolok ukur.
-- Contoh logbook Excel, metadata total, dan form serah terima (boleh data disamarkan) untuk bentuk tabel ekspor.
+- Satu dataset nyata kecil (±100–300 foto) beserta hasil Metashape-nya (orto, DSM) sebagai tolok ukur.
 - Contoh KMZ AOI.

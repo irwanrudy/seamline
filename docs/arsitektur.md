@@ -24,7 +24,7 @@ sfm/        pose awal, triangulasi, bundle adjustment                           
 geo/        georeferensi, GCP, transformasi CRS                                 <- tahap 4
 dense/      dense matching → DSM 2.5D                                           <- tahap 5
 ortho/      ortorektifikasi, mosaik, seamline, patch editor                     <- tahap 6
-report/     report akurasi, metadata, form serah terima                         <- tahap 7
+export/     ekspor GeoTIFF/COG ortofoto + DSM                                   <- tahap 7
 ui/         aplikasi Qt                                                         <- paralel, mulai setelah tahap 3
 ```
 
@@ -35,10 +35,9 @@ NamaProyek.seamline/
   photos/           # salinan/tautan foto
   work/             # fitur, match, pose (cache bisa dihapus)
   products/         # ortofoto.tif, dsm.tif, dst.
-  handover/         # report + metadata + form serah terima
 ```
 
 ## Aturan teknis
-- Setiap langkah mencatat parameter dan versi ke `project.db` (jejak audit, bahan report).
+- Setiap langkah mencatat parameter dan versi ke `project.db` (jejak audit).
 - Langkah berat bisa dilanjutkan setelah berhenti (cache di `work/`).
 - Tidak ada panggilan jaringan di kode inti.
