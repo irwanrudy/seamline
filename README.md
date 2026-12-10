@@ -2,7 +2,7 @@
 
 Aplikasi desktop **offline** untuk mengolah foto udara (drone DJI/Autel hobi) menjadi **ortofoto** dan **DSM**, untuk staf GIS di site dengan area kecil (≤ 100 ha). Tujuannya menggantikan alur Agisoft Metashape + logbook Excel dengan satu aplikasi yang mesin fotogrametrinya dibuat sendiri.
 
-> Status: **tahap 1 dan 1b** (baca foto, EXIF, QC, proyek SQLite, AOI KMZ, CRS bebas) sudah jalan. Tahap berikutnya ada di [docs/roadmap.md](docs/roadmap.md).
+> Status: seluruh alur sudah ada dalam bentuk awal (foto → QC → fitur → SfM → georef → DSM → orto + patch → ekspor GeoTIFF/COG), diuji pada 4 foto. Belum divalidasi terhadap Metashape dan belum diskalakan ke ratusan foto. Tahap berikutnya ada di [docs/roadmap.md](docs/roadmap.md).
 
 ## Pakai (tahap 1)
 
@@ -24,6 +24,7 @@ seamline georef lokasi_a.seamline --gcp gcp.csv --pick pick.csv --cek G5   # ata
 seamline dsm lokasi_a.seamline              # dense + DSM (georeferensi dipakai bila sudah ada)
 seamline orto lokasi_a.seamline             # ortofoto + seamline otomatis (products/orto_*.png)
 seamline patch tambah lokasi_a.seamline --foto 2 --poligon "x,y x,y x,y"   # edit seamline, lalu jalankan orto lagi
+seamline ekspor lokasi_a.seamline            # products/ortofoto.tif + dsm.tif (COG, CRS proyek)
 seamline aoi lokasi_a.seamline aoi.kmz      # tampil luas (ha) bila CRS terproyeksi
 seamline crs lokasi_a.seamline              # lihat CRS
 ```

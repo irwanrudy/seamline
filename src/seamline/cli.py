@@ -275,6 +275,45 @@ def cmd_patch(args) -> int:
     return 0
 
 
+def cmd_ekspor(args) -> int:
+    from pathlib import Path
+
+    from .export_geo import write_geotiff
+
+    p = Project.open(args.folder)
+    out = Path(args.tujuan) if args.tujuan else p.folder / "products"
+    out.mkdir(parents=True, exist_ok=True)
+    crs = p.crs()
+    done = []
+    dsmf, ortf = p.folder / "work" / "dsm.npz", p.folder / "work" / "ortho.npz"
+    if not dsmf.exists() and not ortf.exists():
+        print("Belum ada DSM/orto. Jalankan: seamline dsm, lalu seamline orto")
+        return 1
+    geo = None
+    for f in (dsmf, ortf):
+        if f.exists():
+            geo = bool(np.load(f)["georeferenced"])
+            break
+    if not geo:
+        print("PERINGATAN: hasil belum georeferensi (koordinat lokal, skala sembarang). Jalankan seamline georef lalu ulangi dsm/orto.")
+        crs = None
+    elif crs is None:
+        print("PERINGATAN: CRS proyek belum dipilih; file ditulis tanpa CRS.")
+    if dsmf.exists():
+        z = np.load(dsmf)
+        arr = np.where(np.isfinite(z["z"]), z["z"], -9999).astype(np.float32)
+        done.append(write_geotiff(out / "dsm.tif", arr, float(z["x0"]), float(z["y0"]), float(z["cell"]), crs,
+                                  nodata=-9999.0, cog=not args.biasa, description="DSM (Seamline)"))
+    if ortf.exists():
+        o = np.load(ortf)
+        done.append(write_geotiff(out / "ortofoto.tif", o["rgb"], float(o["x0"]), float(o["y0"]), float(o["cell"]), crs,
+                                  alpha=o["label"] >= 0, cog=not args.biasa, description="Ortofoto (Seamline)"))
+    p.log("ekspor", {"files": [d.name for d in done], "crs": crs.to_epsg() if crs else None})
+    for d in done:
+        print(f"Ditulis: {d} ({d.stat().st_size / 1e6:.1f} MB)")
+    return 0
+
+
 def cmd_aoi(args) -> int:
     p = Project.open(args.folder)
     rings = read_aoi(args.file)
@@ -340,6 +379,11 @@ def main(argv: list[str] | None = None) -> int:
     pt.add_argument("--poligon", help='"x1,y1 x2,y2 ..." di koordinat sistem DSM/orto')
     pt.add_argument("--id")
     pt.set_defaults(func=cmd_patch)
+    ek = sub.add_parser("ekspor", help="ekspor ortofoto + DSM sebagai GeoTIFF/COG")
+    ek.add_argument("folder")
+    ek.add_argument("--tujuan", help="folder keluaran (bawaan: products/ di proyek)")
+    ek.add_argument("--biasa", action="store_true", help="GeoTIFF biasa, bukan COG")
+    ek.set_defaults(func=cmd_ekspor)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)
