@@ -62,3 +62,14 @@ def test_overviews_in_cog(tmp_path):
     f = write_geotiff(tmp_path / "x.tif", a, 0.0, 1500.0, 1.0, CRS.from_epsg(32748))
     with rasterio.open(f) as r:
         assert r.overviews(1)  # COG punya overview untuk tampil cepat
+
+
+def test_dsm_flag_not_georeferenced_without_georef(tmp_path):
+    """Regresi: DSM tanpa georef.json harus bertanda georeferenced=False (dulu salah terbaca True)."""
+    data = Path(__file__).parent.parent / "data" / "foto"
+    if len(list(data.glob("*.JPG"))) < 4:
+        pytest.skip("foto uji tidak ada")
+    prj = str(tmp_path / "p")
+    for a in (["baru", prj, "uji"], ["impor", prj, str(data), "--cepat"], ["fitur", prj], ["sfm", prj], ["dsm", prj]):
+        assert main(a) == 0
+    assert not bool(np.load(tmp_path / "p" / "work" / "dsm.npz")["georeferenced"])

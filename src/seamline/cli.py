@@ -197,10 +197,12 @@ def cmd_dsm(args) -> int:
     gf = p.folder / "work" / "georef.json"
     if gf.exists() and not args.lokal:
         g = Georef.from_json(json.loads(gf.read_text()))
+        is_geo = True
         L, mode = g.apply(X), "georeferensi (meter, CRS proyek)"
         Ls = g.apply(rec.points)
         A, bvec = g.s * g.R, g.t
     else:
+        is_geo = False
         fr = frame_from_up(up_vector(rec))
         A, bvec = fr, np.zeros(3)
         L, mode = X @ fr.T, "lokal (skala sembarang, belum georeferensi)"
@@ -210,7 +212,7 @@ def cmd_dsm(args) -> int:
     ok = np.isfinite(zs)
     d = zs[ok] - Ls[ok, 2]
     out = p.folder / "work" / "dsm.npz"
-    np.savez_compressed(out, z=dsm.z, x0=dsm.x0, y0=dsm.y0, cell=dsm.cell, georeferenced=("georef" in mode), A=A, b=bvec)
+    np.savez_compressed(out, z=dsm.z, x0=dsm.x0, y0=dsm.y0, cell=dsm.cell, georeferenced=is_geo, A=A, b=bvec)
     z = dsm.z
     lo, hi = np.nanpercentile(z, [2, 98])
     img = cv2.applyColorMap((np.nan_to_num(np.clip((z - lo) / (hi - lo + 1e-9), 0, 1)) * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
