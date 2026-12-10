@@ -20,7 +20,7 @@ export.py   ekspor Excel (logbook/ringkasan QC)                                 
 cli.py      antarmuka baris perintah                                            <- ada
 project/    folder proyek + database SQLite, AOI (KMZ), CRS                     <- ada (1b)
 features/   pasangan foto (GPS), SIFT, matching + verifikasi RANSAC            <- ada (tahap 2)
-sfm/        pose awal, triangulasi, bundle adjustment                           <- tahap 3
+sfm/        track, pasangan awal, PnP, triangulasi, bundle adjustment           <- ada awal (tahap 3)
 geo/        georeferensi, GCP, transformasi CRS                                 <- tahap 4
 dense/      dense matching → DSM 2.5D                                           <- tahap 5
 ortho/      ortorektifikasi, mosaik, seamline, patch editor                     <- tahap 6
@@ -41,3 +41,7 @@ NamaProyek.seamline/
 - Setiap langkah mencatat parameter dan versi ke `project.db` (jejak audit).
 - Langkah berat bisa dilanjutkan setelah berhenti (cache di `work/`).
 - Tidak ada panggilan jaringan di kode inti.
+
+## Catatan teknis SfM
+- Intrinsik kamera diambil dari XMP DJI (`CalibratedFocalLength`, `CalibratedOpticalCenter*`), bukan dioptimasi: pada jalur lurus dengan kamera sejajar, fokus dan skala kedalaman saling meniadakan (diuji pada data sintetis: fokus salah tetap menghasilkan reprojection error sama). Kalibrasi diri baru masuk akal bila ada jalur silang atau kamera miring.
+- Hasil SfM berskala sembarang. Skala dan CRS baru ditentukan di tahap 4 (GPS foto bila ada, atau GCP).

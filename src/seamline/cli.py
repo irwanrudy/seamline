@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+import numpy as np
+
 from .export import export_xlsx
 from .photos.exif import find_photos, read_photo_meta
 from .photos.qc import run_qc
@@ -81,10 +83,43 @@ def cmd_fitur(args) -> int:
     pairs = select_pairs(metas, k=args.tetangga)
     res = match_all(feats, pairs)
     p.save_matches([(m.i, m.j, m.n_raw, m.n_inliers) for m in res])
+    mdir = p.folder / "work" / "matches"
+    mdir.mkdir(parents=True, exist_ok=True)
+    for old in mdir.glob("*.npz"):
+        old.unlink()
+    for m in res:
+        np.savez_compressed(mdir / f"{m.i:05d}_{m.j:05d}.npz", i=m.i, j=m.j, idx=m.idx, n_raw=m.n_raw)
     p.log("matching", {"pairs": len(pairs), "ok": len(res), "k": args.tetangga})
     print(f"\nPasangan dicoba: {len(pairs)} | berhasil: {len(res)}")
     for m in res:
         print(f"  {m.i}-{m.j}: {m.n_inliers} inlier (dari {m.n_raw})")
+    return 0
+
+
+def cmd_sfm(args) -> int:
+    from .features import Features, PairMatch
+    from .photos.exif import PhotoMeta
+    from .sfm import Intrinsics, reconstruct
+
+    p = Project.open(args.folder)
+    rows = p.photos()
+    fdir, mdir = p.folder / "work" / "features", p.folder / "work" / "matches"
+    files = sorted(mdir.glob("*.npz")) if mdir.exists() else []
+    if not files:
+        print("Belum ada hasil matching. Jalankan: seamline fitur")
+        return 1
+    feats = [Features.load(str(fdir / f"{n:05d}.npz")) for n in range(len(rows))]
+    matches = []
+    for f in files:
+        z = np.load(f)
+        matches.append(PairMatch(int(z["i"]), int(z["j"]), z["idx"], int(z["n_raw"])))
+    keys = PhotoMeta.__dataclass_fields__
+    intr = Intrinsics.from_meta(PhotoMeta(**{k: rows[0][k] for k in keys}))
+    rec = reconstruct(feats, matches, intr)
+    out = p.folder / "work" / "sfm.npz"
+    rec.save(str(out))
+    p.log("sfm", {"photos": len(rec.poses), "points": len(rec.points), "rms_px": round(rec.rms_px, 3), "f": rec.intr.f})
+    print(f"Disimpan: {out}")
     return 0
 
 
@@ -126,6 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     ft = sub.add_parser("fitur", help="deteksi fitur + cocokkan pasangan foto")
     ft.add_argument("folder"); ft.add_argument("--tetangga", type=int, default=8, help="jumlah tetangga GPS per foto")
     ft.set_defaults(func=cmd_fitur)
+    sf = sub.add_parser("sfm", help="rekonstruksi pose kamera + titik 3D (SfM)")
+    sf.add_argument("folder")
+    sf.set_defaults(func=cmd_sfm)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)
