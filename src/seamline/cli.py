@@ -199,8 +199,10 @@ def cmd_dsm(args) -> int:
         g = Georef.from_json(json.loads(gf.read_text()))
         L, mode = g.apply(X), "georeferensi (meter, CRS proyek)"
         Ls = g.apply(rec.points)
+        A, bvec = g.s * g.R, g.t
     else:
         fr = frame_from_up(up_vector(rec))
+        A, bvec = fr, np.zeros(3)
         L, mode = X @ fr.T, "lokal (skala sembarang, belum georeferensi)"
         Ls = rec.points @ fr.T
     dsm = grid_dsm(L, cell=args.sel)
@@ -208,7 +210,7 @@ def cmd_dsm(args) -> int:
     ok = np.isfinite(zs)
     d = zs[ok] - Ls[ok, 2]
     out = p.folder / "work" / "dsm.npz"
-    np.savez_compressed(out, z=dsm.z, x0=dsm.x0, y0=dsm.y0, cell=dsm.cell, georeferenced=("georef" in mode))
+    np.savez_compressed(out, z=dsm.z, x0=dsm.x0, y0=dsm.y0, cell=dsm.cell, georeferenced=("georef" in mode), A=A, b=bvec)
     z = dsm.z
     lo, hi = np.nanpercentile(z, [2, 98])
     img = cv2.applyColorMap((np.nan_to_num(np.clip((z - lo) / (hi - lo + 1e-9), 0, 1)) * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
@@ -219,6 +221,57 @@ def cmd_dsm(args) -> int:
     if ok.sum():
         print(f"Konsistensi dengan titik SfM ({ok.sum()} titik): median {np.median(d):+.4g}, MAD {np.median(abs(d - np.median(d))):.4g}")
     print(f"Disimpan: {out}")
+    return 0
+
+
+def cmd_orto(args) -> int:
+    import cv2
+
+    from .dense.dsm import Raster
+    from .ortho import orthomosaic
+    from .sfm.reconstruct import Reconstruction
+
+    p = Project.open(args.folder)
+    sfm, dsmf = p.folder / "work" / "sfm.npz", p.folder / "work" / "dsm.npz"
+    if not (sfm.exists() and dsmf.exists()):
+        print("Perlu hasil SfM dan DSM. Jalankan: seamline sfm, lalu seamline dsm")
+        return 1
+    rec = Reconstruction.load(str(sfm))
+    z = np.load(dsmf)
+    dsm = Raster(z["z"], float(z["x0"]), float(z["y0"]), float(z["cell"]))
+    rows = p.photos()
+    load = lambda k: cv2.cvtColor(cv2.imread(rows[k]["path"]), cv2.COLOR_BGR2RGB)
+    patches = p.patches()
+    mos = orthomosaic(rec, load, dsm, z["A"], z["b"], cell=args.sel, patches=patches, feather_px=args.feather)
+    cv2.imwrite(str(p.folder / "products" / "orto_preview.png"), cv2.cvtColor(mos.rgb, cv2.COLOR_RGB2BGR))
+    cv2.imwrite(str(p.folder / "products" / "orto_seamline.png"), cv2.cvtColor(mos.seam_overlay(), cv2.COLOR_RGB2BGR))
+    np.savez_compressed(p.folder / "work" / "ortho.npz", rgb=mos.rgb, label=mos.label, x0=mos.x0, y0=mos.y0, cell=mos.cell,
+                        georeferenced=z["georeferenced"])
+    p.log("ortho", {"cell": mos.cell, "patches": len(patches)})
+    print(f"Orto {mos.rgb.shape[1]}x{mos.rgb.shape[0]} piksel, sel {mos.cell:.4g}, patch dipakai: {len(patches)}")
+    print(f"Pratinjau: {p.folder / 'products' / 'orto_preview.png'} dan orto_seamline.png (garis seamline)")
+    return 0
+
+
+def cmd_patch(args) -> int:
+    p = Project.open(args.folder)
+    if args.aksi == "daftar":
+        for pid, foto, ring in p.patch_rows():
+            print(f"  #{pid}: foto {foto}, {len(ring)} titik")
+        return 0
+    if args.aksi == "hapus":
+        p.delete_patch(int(args.id))
+        print(f"Patch #{args.id} dihapus")
+        return 0
+    if args.foto is None or not args.poligon:
+        print("Butuh --foto dan --poligon \"x1,y1 x2,y2 x3,y3 ...\" (koordinat sistem DSM/orto)")
+        return 1
+    ring = [tuple(float(v) for v in pt.split(",")) for pt in args.poligon.split()]
+    if len(ring) < 3:
+        print("Poligon minimal 3 titik")
+        return 1
+    pid = p.add_patch(args.foto, ring)
+    print(f"Patch #{pid} ditambahkan (foto {args.foto}). Jalankan: seamline orto")
     return 0
 
 
@@ -275,6 +328,18 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--sel", type=float, default=None, help="ukuran sel DSM (satuan koordinat); otomatis bila kosong")
     ds.add_argument("--lokal", action="store_true", help="abaikan georeferensi, pakai kerangka lokal")
     ds.set_defaults(func=cmd_dsm)
+    ot = sub.add_parser("orto", help="ortorektifikasi + mosaik (seamline otomatis + patch)")
+    ot.add_argument("folder")
+    ot.add_argument("--sel", type=float, default=None, help="ukuran sel orto; bawaan = sel DSM / 4")
+    ot.add_argument("--feather", type=float, default=3.0, help="lebar penghalusan seamline (piksel)")
+    ot.set_defaults(func=cmd_orto)
+    pt = sub.add_parser("patch", help="edit seamline: paksa area poligon dari satu foto")
+    pt.add_argument("aksi", choices=["tambah", "daftar", "hapus"])
+    pt.add_argument("folder")
+    pt.add_argument("--foto", type=int, help="indeks foto sumber (urutan di proyek, mulai 0)")
+    pt.add_argument("--poligon", help='"x1,y1 x2,y2 ..." di koordinat sistem DSM/orto')
+    pt.add_argument("--id")
+    pt.set_defaults(func=cmd_patch)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)

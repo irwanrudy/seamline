@@ -23,7 +23,7 @@ features/   pasangan foto (GPS), SIFT, matching + verifikasi RANSAC            <
 sfm/        track, pasangan awal, PnP, triangulasi, bundle adjustment           <- ada awal (tahap 3)
 geo/        georeferensi (GCP/GPS), titik cek, transformasi similaritas         <- ada awal (tahap 4)
 dense/      stereo SGBM antar pasangan → titik dense → grid DSM 2.5D            <- ada awal (tahap 5)
-ortho/      ortorektifikasi, mosaik, seamline, patch editor                     <- tahap 6
+ortho/      ortorektifikasi dari DSM, mosaik, seamline, patch                   <- ada awal (tahap 6)
 export/     ekspor GeoTIFF/COG ortofoto + DSM                                   <- tahap 7
 ui/         aplikasi Qt                                                         <- paralel, mulai setelah tahap 3
 ```

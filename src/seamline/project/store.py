@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS photos (
   blur_score REAL, mean_gray REAL, clipped REAL, issues TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS aoi (id INTEGER PRIMARY KEY, ring TEXT);
 CREATE TABLE IF NOT EXISTS matches (i INT, j INT, n_raw INT, n_inliers INT, PRIMARY KEY (i, j));
+CREATE TABLE IF NOT EXISTS patches (id INTEGER PRIMARY KEY, photo INT, ring TEXT);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at TEXT, step TEXT, params TEXT, version TEXT);
 """
 
@@ -100,6 +101,25 @@ class Project:
 
     def matches(self) -> list[tuple[int, int, int, int]]:
         return list(self.db.execute("SELECT i, j, n_raw, n_inliers FROM matches ORDER BY i, j"))
+
+    # --- patch seamline ----------------------------------------------
+    def add_patch(self, photo: int, ring) -> int:
+        cur = self.db.execute("INSERT INTO patches (photo, ring) VALUES (?,?)", (photo, json.dumps(ring)))
+        self.db.commit()
+        self.log("add_patch", {"photo": photo, "n": len(ring)})
+        return cur.lastrowid
+
+    def patch_rows(self):
+        return [(r[0], r[1], json.loads(r[2])) for r in self.db.execute("SELECT id, photo, ring FROM patches ORDER BY id")]
+
+    def patches(self):
+        import numpy as np
+        return [(f, np.array(r, float)) for _, f, r in self.patch_rows()]
+
+    def delete_patch(self, pid: int) -> None:
+        self.db.execute("DELETE FROM patches WHERE id=?", (pid,))
+        self.db.commit()
+        self.log("delete_patch", {"id": pid})
 
     # --- AOI ---------------------------------------------------------
     def set_aoi(self, rings) -> None:

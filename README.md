@@ -22,6 +22,8 @@ seamline fitur lokasi_a.seamline            # deteksi fitur + matching antar fot
 seamline sfm lokasi_a.seamline              # pose kamera + titik 3D (skala bebas)
 seamline georef lokasi_a.seamline --gcp gcp.csv --pick pick.csv --cek G5   # atau tanpa opsi bila foto ber-GPS
 seamline dsm lokasi_a.seamline              # dense + DSM (georeferensi dipakai bila sudah ada)
+seamline orto lokasi_a.seamline             # ortofoto + seamline otomatis (products/orto_*.png)
+seamline patch tambah lokasi_a.seamline --foto 2 --poligon "x,y x,y x,y"   # edit seamline, lalu jalankan orto lagi
 seamline aoi lokasi_a.seamline aoi.kmz      # tampil luas (ha) bila CRS terproyeksi
 seamline crs lokasi_a.seamline              # lihat CRS
 ```
