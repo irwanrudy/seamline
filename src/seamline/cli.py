@@ -175,6 +175,53 @@ def cmd_georef(args) -> int:
     return 0
 
 
+def cmd_dsm(args) -> int:
+    import json
+
+    import cv2
+
+    from .dense import dense_points, grid_dsm, up_vector
+    from .dense.dsm import frame_from_up
+    from .geo import Georef
+    from .sfm.reconstruct import Reconstruction
+
+    p = Project.open(args.folder)
+    sfm = p.folder / "work" / "sfm.npz"
+    if not sfm.exists():
+        print("Belum ada hasil SfM. Jalankan: seamline sfm")
+        return 1
+    rec = Reconstruction.load(str(sfm))
+    rows = p.photos()
+    paths = {n: r["path"] for n, r in enumerate(rows)}
+    X, _ = dense_points(rec, paths, scale=args.skala)
+    gf = p.folder / "work" / "georef.json"
+    if gf.exists() and not args.lokal:
+        g = Georef.from_json(json.loads(gf.read_text()))
+        L, mode = g.apply(X), "georeferensi (meter, CRS proyek)"
+        Ls = g.apply(rec.points)
+    else:
+        fr = frame_from_up(up_vector(rec))
+        L, mode = X @ fr.T, "lokal (skala sembarang, belum georeferensi)"
+        Ls = rec.points @ fr.T
+    dsm = grid_dsm(L, cell=args.sel)
+    zs = dsm.sample(Ls[:, :2])
+    ok = np.isfinite(zs)
+    d = zs[ok] - Ls[ok, 2]
+    out = p.folder / "work" / "dsm.npz"
+    np.savez_compressed(out, z=dsm.z, x0=dsm.x0, y0=dsm.y0, cell=dsm.cell, georeferenced=("georef" in mode))
+    z = dsm.z
+    lo, hi = np.nanpercentile(z, [2, 98])
+    img = cv2.applyColorMap((np.nan_to_num(np.clip((z - lo) / (hi - lo + 1e-9), 0, 1)) * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
+    img[~np.isfinite(z)] = 0
+    cv2.imwrite(str(p.folder / "work" / "dsm_preview.png"), img)
+    p.log("dsm", {"cell": dsm.cell, "mode": mode, "valid": round(dsm.valid_fraction, 3)})
+    print(f"DSM {z.shape[1]}x{z.shape[0]} sel, ukuran sel {dsm.cell:.4g}, terisi {dsm.valid_fraction * 100:.0f}%, mode: {mode}")
+    if ok.sum():
+        print(f"Konsistensi dengan titik SfM ({ok.sum()} titik): median {np.median(d):+.4g}, MAD {np.median(abs(d - np.median(d))):.4g}")
+    print(f"Disimpan: {out}")
+    return 0
+
+
 def cmd_aoi(args) -> int:
     p = Project.open(args.folder)
     rings = read_aoi(args.file)
@@ -222,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
     gr.add_argument("--pick", help="CSV pick piksel: gcp,foto,px,py")
     gr.add_argument("--cek", help="nama titik cek, pisah koma (tidak dipakai untuk fit)")
     gr.set_defaults(func=cmd_georef)
+    ds = sub.add_parser("dsm", help="dense matching + DSM")
+    ds.add_argument("folder")
+    ds.add_argument("--skala", type=float, default=0.25, help="skala foto untuk dense (0.25 = seperempat)")
+    ds.add_argument("--sel", type=float, default=None, help="ukuran sel DSM (satuan koordinat); otomatis bila kosong")
+    ds.add_argument("--lokal", action="store_true", help="abaikan georeferensi, pakai kerangka lokal")
+    ds.set_defaults(func=cmd_dsm)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)

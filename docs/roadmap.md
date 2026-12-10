@@ -9,7 +9,7 @@ Tiap tahap selesai bila lolos tes otomatis dan dibandingkan dengan Metashape/ODM
 | 2 | Feature matching | fitur + pasangan foto (pakai GPS untuk memilih tetangga) ✅ ada: `seamline fitur` (SIFT + rasio Lowe + mutual check + RANSAC). Foto uji berurutan: 1.268–1.662 inlier; loncat 1 foto: 253–316; loncat 2: 43. Belum dibandingkan dengan Metashape |
 | 3 | SfM + bundle adjustment | pose kamera, titik jarang, kalibrasi ✅ awal ada: `seamline sfm` (track, pasangan awal, PnP, triangulasi, bundle adjustment SciPy). 4 foto uji: 4/4 terdaftar, 3.573 titik, RMS 0,85 px. Belum dibandingkan dengan Metashape; masih CPU Python (perlu C++/Ceres untuk ratusan foto) |
 | 4 | Georeferensi + GCP | collect GCP, transformasi ke CRS pilihan, optimasi ✅ awal ada: `seamline georef` (similaritas 3D dari GCP, atau dari GPS foto; titik cek terpisah dengan RMSE X/Y/Z). Diuji pada data sintetis; belum diuji dengan GCP lapangan dan belum dibandingkan dengan Metashape. Belum ada: optimasi BA dengan GCP, antarmuka klik GCP di foto |
-| 5 | Dense → DSM 2.5D | `dsm.tif` | Selisih DSM vs Metashape/ODM dalam toleransi GSD |
+| 5 | Dense → DSM 2.5D | `dsm.tif` ✅ awal ada: `seamline dsm` (rektifikasi + SGBM per pasangan berurutan, fusi median ke grid, isi lubang kecil). 4 foto uji: 95% sel terisi, selaras dengan titik jarang SfM (MAD ±0,1% tinggi terbang). Belum dibandingkan dengan Metashape/ODM; belum ada fusi multi-pandangan/filter konsistensi antar pasangan; CPU saja |
 | 6 | Ortorektifikasi + mosaik + seamline | `ortofoto.tif`, editor draw patch, update orto | Visual tanpa garis sambungan nyata; selisih dengan Metashape |
 | 7 | Ekspor hasil | `ortofoto.tif` + `dsm.tif` (GeoTIFF/COG, CRS pilihan) | Terbuka benar di ArcGIS/QGIS dengan CRS dan nilai sesuai |
 
