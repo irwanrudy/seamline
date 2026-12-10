@@ -54,6 +54,40 @@ def cmd_impor(args) -> int:
     return 0
 
 
+def cmd_fitur(args) -> int:
+    import numpy as np
+
+    from .features import Features, detect_features, match_all, select_pairs
+    from .photos.exif import PhotoMeta
+
+    p = Project.open(args.folder)
+    rows = p.photos()
+    if len(rows) < 2:
+        print("Impor minimal 2 foto dulu (seamline impor).")
+        return 1
+    fdir = p.folder / "work" / "features"
+    fdir.mkdir(parents=True, exist_ok=True)
+    feats = []
+    for n, r in enumerate(rows):
+        f = fdir / f"{n:05d}.npz"
+        ft = Features.load(str(f)) if f.exists() else None
+        if ft is None or ft.path != r["path"]:
+            ft = detect_features(r["path"])
+            ft.save(str(f))
+        feats.append(ft)
+        print(f"  [{n + 1}/{len(rows)}] {len(ft)} fitur", end="\r")
+    keys = PhotoMeta.__dataclass_fields__
+    metas = [PhotoMeta(**{k: r[k] for k in keys}) for r in rows]
+    pairs = select_pairs(metas, k=args.tetangga)
+    res = match_all(feats, pairs)
+    p.save_matches([(m.i, m.j, m.n_raw, m.n_inliers) for m in res])
+    p.log("matching", {"pairs": len(pairs), "ok": len(res), "k": args.tetangga})
+    print(f"\nPasangan dicoba: {len(pairs)} | berhasil: {len(res)}")
+    for m in res:
+        print(f"  {m.i}-{m.j}: {m.n_inliers} inlier (dari {m.n_raw})")
+    return 0
+
+
 def cmd_aoi(args) -> int:
     p = Project.open(args.folder)
     rings = read_aoi(args.file)
@@ -89,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("impor", help="impor foto + QC ke proyek")
     i.add_argument("folder"); i.add_argument("foto"); i.add_argument("--cepat", action="store_true")
     i.set_defaults(func=cmd_impor)
+    ft = sub.add_parser("fitur", help="deteksi fitur + cocokkan pasangan foto")
+    ft.add_argument("folder"); ft.add_argument("--tetangga", type=int, default=8, help="jumlah tetangga GPS per foto")
+    ft.set_defaults(func=cmd_fitur)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)

@@ -6,7 +6,7 @@ Tiap tahap selesai bila lolos tes otomatis dan dibandingkan dengan Metashape/ODM
 |---|---|---|---|
 | 1 | Baca foto, EXIF, QC | `seamline qc`, Excel QC | ✅ ada; bandingkan GSD/overlap dengan report Agisoft |
 | 1b | Proyek & AOI | folder proyek, SQLite, impor KMZ, pilih CRS ✅ ada: `seamline baru/impor/aoi/crs`; foto, QC, AOI, CRS tersimpan di `project.db` |
-| 2 | Feature matching | fitur + pasangan foto (pakai GPS untuk memilih tetangga) | Jumlah match per pasangan ≈ Metashape tie points |
+| 2 | Feature matching | fitur + pasangan foto (pakai GPS untuk memilih tetangga) ✅ ada: `seamline fitur` (SIFT + rasio Lowe + mutual check + RANSAC). Foto uji berurutan: 1.268–1.662 inlier; loncat 1 foto: 253–316; loncat 2: 43. Belum dibandingkan dengan Metashape |
 | 3 | SfM + bundle adjustment | pose kamera, titik jarang, kalibrasi | Reprojection error < 1 px; pose ≈ Metashape |
 | 4 | Georeferensi + GCP | collect GCP, transformasi ke CRS pilihan, optimasi | RMSE GCP/checkpoint ≈ Metashape |
 | 5 | Dense → DSM 2.5D | `dsm.tif` | Selisih DSM vs Metashape/ODM dalam toleransi GSD |

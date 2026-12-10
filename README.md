@@ -18,6 +18,7 @@ Proyek (CRS bebas, mis. 32748 atau WKT apa pun):
 ```bash
 seamline baru lokasi_a.seamline "Lokasi A" --crs 32748
 seamline impor lokasi_a.seamline /path/ke/foto
+seamline fitur lokasi_a.seamline            # deteksi fitur + matching antar foto
 seamline aoi lokasi_a.seamline aoi.kmz      # tampil luas (ha) bila CRS terproyeksi
 seamline crs lokasi_a.seamline              # lihat CRS
 ```

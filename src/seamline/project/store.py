@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS photos (
   yaw REAL, pitch REAL, roll REAL,
   blur_score REAL, mean_gray REAL, clipped REAL, issues TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS aoi (id INTEGER PRIMARY KEY, ring TEXT);
+CREATE TABLE IF NOT EXISTS matches (i INT, j INT, n_raw INT, n_inliers INT, PRIMARY KEY (i, j));
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at TEXT, step TEXT, params TEXT, version TEXT);
 """
 
@@ -90,6 +91,15 @@ class Project:
         for r in rows:
             r["issues"] = json.loads(r["issues"])
         return rows
+
+    # --- hasil matching ---------------------------------------------
+    def save_matches(self, rows: list[tuple[int, int, int, int]]) -> None:
+        self.db.execute("DELETE FROM matches")
+        self.db.executemany("INSERT INTO matches VALUES (?,?,?,?)", rows)
+        self.db.commit()
+
+    def matches(self) -> list[tuple[int, int, int, int]]:
+        return list(self.db.execute("SELECT i, j, n_raw, n_inliers FROM matches ORDER BY i, j"))
 
     # --- AOI ---------------------------------------------------------
     def set_aoi(self, rings) -> None:
