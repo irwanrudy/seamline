@@ -20,6 +20,7 @@ seamline baru lokasi_a.seamline "Lokasi A" --crs 32748
 seamline impor lokasi_a.seamline /path/ke/foto
 seamline fitur lokasi_a.seamline            # deteksi fitur + matching antar foto
 seamline sfm lokasi_a.seamline              # pose kamera + titik 3D (skala bebas)
+seamline georef lokasi_a.seamline --gcp gcp.csv --pick pick.csv --cek G5   # atau tanpa opsi bila foto ber-GPS
 seamline aoi lokasi_a.seamline aoi.kmz      # tampil luas (ha) bila CRS terproyeksi
 seamline crs lokasi_a.seamline              # lihat CRS
 ```

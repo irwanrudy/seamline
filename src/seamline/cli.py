@@ -123,6 +123,58 @@ def cmd_sfm(args) -> int:
     return 0
 
 
+def cmd_georef(args) -> int:
+    import json
+    from pathlib import Path
+
+    from .geo import georef_from_gcp, georef_from_gps, read_gcp, read_picks, triangulate_picks
+    from .sfm.reconstruct import Reconstruction
+
+    p = Project.open(args.folder)
+    sfm = p.folder / "work" / "sfm.npz"
+    if not sfm.exists():
+        print("Belum ada hasil SfM. Jalankan: seamline sfm")
+        return 1
+    crs = p.crs()
+    if crs is None:
+        print("CRS proyek belum dipilih. Jalankan: seamline crs <proyek> <EPSG/WKT>")
+        return 1
+    rec = Reconstruction.load(str(sfm))
+    rows = p.photos()
+    try:
+        if args.gcp:
+            if not args.pick:
+                print("Sertakan --pick (CSV pick piksel GCP di foto).")
+                return 1
+            idx = {Path(r["path"]).name: n for n, r in enumerate(rows)}
+            sfm_xyz = triangulate_picks(rec, idx, read_picks(args.pick))
+            check = {x.strip() for x in (args.cek or "").split(",") if x.strip()}
+            g = georef_from_gcp(sfm_xyz, read_gcp(args.gcp), check=check, crs_wkt=crs.to_wkt())
+        else:
+            ll = {n: (r["lon"], r["lat"], r["alt"] if r["alt"] is not None else 0.0)
+                  for n, r in enumerate(rows) if r["lat"] is not None and r["lon"] is not None}
+            if not ll:
+                print("Foto tidak punya GPS. Gunakan --gcp dan --pick.")
+                return 1
+            g = georef_from_gps(rec.centers, ll, crs)
+    except ValueError as e:
+        print(f"Gagal: {e}")
+        return 1
+    out = p.folder / "work" / "georef.json"
+    out.write_text(json.dumps(g.to_json(), indent=1))
+    p.log("georef", {"mode": "gcp" if args.gcp else "gps", "rmse_fit": round(g.rmse_fit, 4)})
+    j = g.to_json()
+    print(f"Skala: {g.s:.4f} | RMSE titik kontrol (3D): {g.rmse_fit:.3f} m")
+    if j["rmse_check"]:
+        c = j["rmse_check"]
+        print(f"RMSE titik cek: X {c['x']:.3f} Y {c['y']:.3f} Z {c['z']:.3f} (3D {c['3d']:.3f}) m")
+    for n, r in {**g.residuals, **g.check_residuals}.items():
+        tag = " (cek)" if n in g.check_residuals else ""
+        print(f"  {n}{tag}: dx {r[0]:+.3f} dy {r[1]:+.3f} dz {r[2]:+.3f}")
+    print(f"Disimpan: {out}")
+    return 0
+
+
 def cmd_aoi(args) -> int:
     p = Project.open(args.folder)
     rings = read_aoi(args.file)
@@ -164,6 +216,12 @@ def main(argv: list[str] | None = None) -> int:
     sf = sub.add_parser("sfm", help="rekonstruksi pose kamera + titik 3D (SfM)")
     sf.add_argument("folder")
     sf.set_defaults(func=cmd_sfm)
+    gr = sub.add_parser("georef", help="georeferensi hasil SfM (GCP atau GPS foto)")
+    gr.add_argument("folder")
+    gr.add_argument("--gcp", help="CSV koordinat lapangan: nama,x,y,z (di CRS proyek)")
+    gr.add_argument("--pick", help="CSV pick piksel: gcp,foto,px,py")
+    gr.add_argument("--cek", help="nama titik cek, pisah koma (tidak dipakai untuk fit)")
+    gr.set_defaults(func=cmd_georef)
     a = sub.add_parser("aoi", help="impor AOI dari KML/KMZ")
     a.add_argument("folder"); a.add_argument("file")
     a.set_defaults(func=cmd_aoi)

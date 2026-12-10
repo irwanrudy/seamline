@@ -41,6 +41,16 @@ class Reconstruction:
             rms=self.rms_px)
 
 
+    @classmethod
+    def load(cls, f: str) -> "Reconstruction":
+        z = np.load(f)
+        i = z["intr"]
+        intr = Intrinsics(float(i[0]), float(i[1]), float(i[2]), float(i[3]), int(i[4]), int(i[5]))
+        poses = {int(k): (r.copy(), t.copy()) for k, r, t in zip(z["ids"], z["rvec"], z["t"])}
+        obs = [(int(a), int(b), float(c), float(d)) for a, b, c, d in z["obs"]]
+        return cls(intr, poses, z["points"], obs, float(z["rms"]))
+
+
 # ---------- proyeksi ----------
 def project(R: Rotation, t, X, intr_f, cx, cy, k1):
     Xc = R.apply(X) + t

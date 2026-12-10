@@ -21,7 +21,7 @@ cli.py      antarmuka baris perintah                                            
 project/    folder proyek + database SQLite, AOI (KMZ), CRS                     <- ada (1b)
 features/   pasangan foto (GPS), SIFT, matching + verifikasi RANSAC            <- ada (tahap 2)
 sfm/        track, pasangan awal, PnP, triangulasi, bundle adjustment           <- ada awal (tahap 3)
-geo/        georeferensi, GCP, transformasi CRS                                 <- tahap 4
+geo/        georeferensi (GCP/GPS), titik cek, transformasi similaritas         <- ada awal (tahap 4)
 dense/      dense matching → DSM 2.5D                                           <- tahap 5
 ortho/      ortorektifikasi, mosaik, seamline, patch editor                     <- tahap 6
 export/     ekspor GeoTIFF/COG ortofoto + DSM                                   <- tahap 7
@@ -45,3 +45,8 @@ NamaProyek.seamline/
 ## Catatan teknis SfM
 - Intrinsik kamera diambil dari XMP DJI (`CalibratedFocalLength`, `CalibratedOpticalCenter*`), bukan dioptimasi: pada jalur lurus dengan kamera sejajar, fokus dan skala kedalaman saling meniadakan (diuji pada data sintetis: fokus salah tetap menghasilkan reprojection error sama). Kalibrasi diri baru masuk akal bila ada jalur silang atau kamera miring.
 - Hasil SfM berskala sembarang. Skala dan CRS baru ditentukan di tahap 4 (GPS foto bila ada, atau GCP).
+
+## Format CSV georeferensi
+- `gcp.csv`: `nama,x,y,z` koordinat lapangan di CRS proyek (pemisah `,` `;` atau tab; koma desimal diterima).
+- `pick.csv`: `gcp,foto,px,py` piksel GCP di foto asli (minimal 2 foto per GCP). Nanti diisi oleh antarmuka klik GCP.
+- GPS foto saja tidak cukup untuk satu jalur lurus: posisi kamera segaris sehingga rotasi tak tertentu. Aplikasi menolak dan meminta GCP atau jalur silang.
