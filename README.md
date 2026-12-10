@@ -158,7 +158,7 @@ Detail teknis dan alasan keputusan ada di [docs/arsitektur.md](docs/arsitektur.m
 
 ## Batasan yang perlu diketahui
 
-- **Skala:** diuji pada 4 foto. Kode Python murni di CPU; untuk ratusan foto perlu dioptimalkan (bagian berat direncanakan pindah ke C++, opsional CUDA). Orto dan DSM dirender di memori sekaligus.
+- **Skala:** sudah diuji sampai 100 foto sintetis (13 ha, 2000x1500 piksel) di laptop 4 inti: sekitar 4,5 menit end-to-end, memori puncak 3,1 GB (rincian di [bench/README.md](bench/README.md)). Itu foto kecil; foto DJI 20 MP dan ratusan foto belum diuji, dan waktu serta memori akan jauh lebih besar. Kode masih Python di CPU (bagian berat direncanakan pindah ke C++, opsional CUDA). Ortofoto sudah diproses per tile, tetapi hasil akhir (ortofoto dan label) masih ditampung utuh di memori, sehingga area besar dengan sel kecil akan membatasi.
 - **Akurasi belum divalidasi.** Belum ada perbandingan terhadap Metashape/ODM pada dataset yang sama, dan georeferensi belum diuji dengan GCP lapangan sungguhan. Angka yang ada (galat reproyeksi 0,85 px, DSM selaras dengan titik jarang SfM) hanya konsistensi internal.
 - **GPS foto saja tidak cukup** untuk satu jalur terbang lurus (posisi kamera segaris, rotasi tak tertentu); aplikasi menolak dan meminta GCP atau jalur silang.
 - **Dense matching sederhana:** pasangan foto berurutan tanpa filter konsistensi antar pasangan; hasil di area luas lebih kasar daripada Metashape, dan tepi bisa berisik.
@@ -183,6 +183,7 @@ src/seamline/
   export.py    Excel QC
   cli.py       antarmuka baris perintah
 tests/         tes otomatis (pytest)
+bench/         dataset sintetis dan benchmark waktu/memori/galat DSM (lihat bench/README.md)
 data/          dataset uji (foto, aoi, tolok_ukur); lihat data/README.md
 docs/          konsep, arsitektur, roadmap
 ```
