@@ -1,6 +1,7 @@
 """Baca EXIF + XMP dari foto drone (DJI/Autel) tanpa internet."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, asdict
 from datetime import datetime
@@ -39,16 +40,20 @@ class PhotoMeta:
 
 
 def _num(v) -> float | None:
+    """Angka valid, atau None. NaN/inf (mis. GPS 0/0 di foto tanpa fix) dianggap kosong."""
     try:
-        return float(v)
+        f = float(v)
     except (TypeError, ValueError):
         return None
+    return f if math.isfinite(f) else None
 
 
 def _dms(dms, ref) -> float | None:
     try:
         d, m, s = (float(x) for x in dms)
     except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(x) for x in (d, m, s)):
         return None
     val = d + m / 60 + s / 3600
     if isinstance(ref, bytes):

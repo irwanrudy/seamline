@@ -70,3 +70,12 @@ def test_cli_xlsx(tmp_path, capsys):
     assert main(["qc", str(tmp_path), "--xlsx", str(out)]) == 0
     assert out.exists()
     assert "Foto: 1" in capsys.readouterr().out
+
+
+def test_nan_gps_treated_as_missing():
+    """Foto DJI mentah tanpa fix GPS menyimpan 0/0 -> NaN di EXIF; harus dianggap kosong."""
+    from seamline.photos.exif import _dms, _num
+    nan = float("nan")
+    assert _dms((nan, nan, nan), "N") is None
+    assert _num(nan) is None and _num(float("inf")) is None
+    assert _num("12.5") == 12.5
