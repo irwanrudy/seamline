@@ -10,8 +10,7 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.sparse import csr_matrix
+from scipy.sparse import bsr_matrix, csr_matrix
 from scipy.spatial.transform import Rotation
 
 from ..features.detect import Features
@@ -113,9 +112,97 @@ def _triangulate_multi(Ps, xs):
 
 
 # ---------- bundle adjustment ----------
-def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=True, max_nfev=50, tol=1e-8):
+def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=True, max_nfev=50, tol=1e-8,
+                  huber=2.0, max_points: int | None = None):
+    """BA penuh, atau (bila `max_points` terisi dan titik lebih banyak) BA pada subset titik yang paling teramati,
+    lalu titik sisanya diperbaiki satu per satu terhadap pose baru (Gauss-Newton, pose tetap).
+    Waktu BA jadi dibatasi oleh `max_points`, bukan oleh ukuran proyek."""
+    npnt = len(points)
+    if max_points is None or npnt <= max_points:
+        return _bundle_adjust(intr, poses, points, obs, fix_cam, refine_intr, max_nfev, tol, huber)
+    o = np.array(obs, float)
+    count = np.bincount(o[:, 1].astype(int), minlength=npnt)
+    # acak tetap, titik teramati >=3 foto didahulukan (kendala lebih kuat); BUKAN yang terbanyak teramati,
+    # karena itu membuat jumlah pengamatan (dan waktu BA) tetap besar
+    order = np.lexsort((np.random.default_rng(0).random(npnt), count < 3))
+    sel = np.sort(order[:max_points])
+    new_id = np.full(npnt, -1)
+    new_id[sel] = np.arange(len(sel))
+    m = new_id[o[:, 1].astype(int)] >= 0
+    sub = o[m].copy()
+    sub[:, 1] = new_id[sub[:, 1].astype(int)]
+    poses2, Xs, intr2, _ = _bundle_adjust(intr, poses, np.asarray(points)[sel], [tuple(r) for r in sub], fix_cam,
+                                          refine_intr, max_nfev, tol, huber)
+    X = np.asarray(points, float).copy()
+    X[sel] = Xs
+    X = _refine_points(poses2, intr2, X, o, sel_mask=new_id < 0)
+    r = _reproj_errors(poses2, intr2, X, o)
+    return poses2, X, intr2, r
+
+
+def _cam_rt(poses, cams):
+    R = {c: Rotation.from_rotvec(poses[c][0]).as_matrix() for c in cams}
+    t = {c: np.asarray(poses[c][1], float) for c in cams}
+    return R, t
+
+
+def _reproj_errors(poses, intr, X, o):
+    oc, op = o[:, 0].astype(int), o[:, 1].astype(int)
+    R, t = _cam_rt(poses, set(oc.tolist()))
+    Xc = np.empty((len(o), 3))
+    for c in set(oc.tolist()):
+        m = oc == c
+        Xc[m] = X[op[m]] @ R[c].T + t[c]
+    return np.linalg.norm(_proj_cam(Xc, intr.f, intr.cx, intr.cy, intr.k1) - o[:, 2:4], axis=1)
+
+
+def _refine_points(poses, intr, X, o, sel_mask, iters=4):
+    """Gauss-Newton per titik (pose dan intrinsik tetap), hanya untuk titik dengan sel_mask=True. Vektor."""
+    oc, op = o[:, 0].astype(int), o[:, 1].astype(int)
+    use = sel_mask[op]
+    oc, op, uvo = oc[use], op[use], o[use, 2:4]
+    cams = sorted(set(oc.tolist()))
+    R, t = _cam_rt(poses, cams)
+    Ro, to = np.empty((len(oc), 3, 3)), np.empty((len(oc), 3))
+    for c in cams:
+        m = oc == c
+        Ro[m], to[m] = R[c], t[c]
+    X = X.copy()
+    h = 1e-6
+    npnt = len(X)
+    for _ in range(iters):
+        def proj(Xq):
+            return _proj_cam(np.einsum("nij,nj->ni", Ro, Xq[op]) + to, intr.f, intr.cx, intr.cy, intr.k1)
+        r = proj(X) - uvo
+        B = np.empty((len(oc), 2, 3))
+        for d in range(3):
+            Xp, Xm = X.copy(), X.copy()
+            Xp[:, d] += h
+            Xm[:, d] -= h
+            B[:, :, d] = (proj(Xp) - proj(Xm)) / (2 * h)
+        e = np.linalg.norm(r, axis=1)
+        w = np.where(e <= 2.0, 1.0, np.sqrt(2.0 / np.maximum(e, 1e-12)))
+        V = np.zeros((npnt, 9))
+        g = np.zeros((npnt, 3))
+        BB = np.einsum("nki,nkj->nij", B, B).reshape(-1, 9) * (w ** 2)[:, None]
+        Bg = np.einsum("nki,nk->ni", B, r) * (w ** 2)[:, None]
+        for q in range(9):
+            V[:, q] = np.bincount(op, BB[:, q], npnt)
+        for q in range(3):
+            g[:, q] = np.bincount(op, Bg[:, q], npnt)
+        V = V.reshape(npnt, 3, 3) + 1e-9 * np.eye(3)[None]
+        ok = sel_mask & (np.abs(np.linalg.det(V)) > 1e-30)
+        step = np.zeros_like(X)
+        step[ok] = -np.einsum("pij,pj->pi", np.linalg.inv(V[ok]), g[ok])
+        X += step
+    return X
+
+
+def _bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=True, max_nfev=50, tol=1e-8,
+                   huber=2.0):
+    """Levenberg-Marquardt dengan Schur complement: titik (blok 3x3) dieliminasi, tersisa sistem kecil
+    berukuran 6*(jumlah kamera)+intrinsik yang diselesaikan padat. Kerugian Huber lewat IRLS."""
     cams = sorted(poses)
-    cidx = {c: k for k, c in enumerate(cams)}
     free = [c for c in cams if c != fix_cam]
     fidx = {c: k for k, c in enumerate(free)}
     nc, npnt = len(free), len(points)
@@ -123,93 +210,127 @@ def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=Tru
     oc = o[:, 0].astype(int)
     op = o[:, 1].astype(int)
     uv = o[:, 2:4]
+    n = len(o)
     fixed_r = Rotation.from_rotvec(poses[fix_cam][0])
-    fixed_t = np.array(poses[fix_cam][1])
-    n_cam_par = 6 * nc
-    n_intr = 2 if refine_intr else 0
-
-    x0 = np.concatenate([
-        np.array([np.r_[poses[c][0], poses[c][1]] for c in free]).ravel(),
-        points.ravel(), [intr.f, intr.k1][:n_intr] if refine_intr else []])
-
-    def unpack(x):
-        cp = x[:n_cam_par].reshape(nc, 6)
-        pts = x[n_cam_par:n_cam_par + 3 * npnt].reshape(npnt, 3)
-        f, k1 = (x[-2], x[-1]) if refine_intr else (intr.f, intr.k1)
-        return cp, pts, f, k1
-
-    is_fixed = np.array([c == fix_cam for c in oc])
+    fixed_R = fixed_r.as_matrix()
+    fixed_t = np.array(poses[fix_cam][1], float)
+    is_fixed = oc == fix_cam
     fr = np.array([fidx.get(c, 0) for c in oc])
+    n_intr = 2 if refine_intr else 0
+    m = 6 * nc + n_intr  # parameter sisi-kamera (kamera bebas + intrinsik)
 
-    def resid(x):
-        cp, pts, f, k1 = unpack(x)
-        P = pts[op]
-        out = np.empty((len(o), 2))
-        if (~is_fixed).any():
-            m = ~is_fixed
-            R = Rotation.from_rotvec(cp[fr[m], :3])
-            Xc = R.apply(P[m]) + cp[fr[m], 3:6]
-            out[m] = _proj_cam(Xc, f, intr.cx, intr.cy, k1)
-        if is_fixed.any():
-            Xc = fixed_r.apply(P[is_fixed]) + fixed_t
-            out[is_fixed] = _proj_cam(Xc, f, intr.cx, intr.cy, k1)
-        return (out - uv).ravel()
+    cam = np.array([np.r_[poses[c][0], poses[c][1]] for c in free], float).reshape(nc, 6)
+    X = np.array(points, float).reshape(npnt, 3)
+    intr_par = np.array([intr.f, intr.k1], float)
 
-    # Jacobian sparse: tiap pengamatan hanya bergantung pada 1 kamera (6), 1 titik (3), dan intrinsik (n_intr).
-    # Turunan numerik (beda pusat) dihitung vektor per-pengamatan, bukan lewat evaluasi seluruh residual.
-    m_free = ~is_fixed
+    def rot_per_obs(rv_cam):
+        Rm = Rotation.from_rotvec(rv_cam).as_matrix() if len(rv_cam) else np.zeros((0, 3, 3))
+        Rm = np.concatenate([Rm, fixed_R[None]])  # indeks terakhir = kamera tetap
+        return Rm[np.where(is_fixed, nc, fr)]
 
-    def obs_proj(rv, t, P, f, k1):
-        return _proj_cam(Rotation.from_rotvec(rv).apply(P) + t, f, intr.cx, intr.cy, k1)
+    def project_obs(cam_, X_, ip, Ro=None):
+        Ro = rot_per_obs(cam_[:, :3]) if Ro is None else Ro
+        to = np.where(is_fixed[:, None], fixed_t, cam_[fr, 3:6] if nc else fixed_t)
+        Xc = np.einsum("nij,nj->ni", Ro, X_[op]) + to
+        return _proj_cam(Xc, ip[0], intr.cx, intr.cy, ip[1])
 
-    # struktur kolom/baris (tetap sepanjang optimasi)
-    ob = np.arange(len(o))
-    row2 = np.stack([2 * ob, 2 * ob + 1], 1)  # (n,2)
-    cam_cols = np.where(m_free[:, None], 6 * fr[:, None] + np.arange(6)[None], -1)  # (n,6)
-    pt_cols = n_cam_par + 3 * op[:, None] + np.arange(3)[None]  # (n,3)
-    in_cols = n_cam_par + 3 * npnt + np.arange(n_intr)[None, :].repeat(len(o), 0)  # (n,n_intr)
-    all_cols = np.concatenate([cam_cols, pt_cols, in_cols], 1)  # (n, 6+3+n_intr)
-    rr = np.repeat(row2[:, :, None], all_cols.shape[1], 2)  # (n,2,k)
-    cc = np.repeat(all_cols[:, None, :], 2, 1)
-    keep = cc >= 0
-    jr, jc = rr[keep], cc[keep]
+    def residual(cam_, X_, ip):
+        return project_obs(cam_, X_, ip) - uv  # (n,2)
 
-    def jac(x):
-        cp, pts, f, k1 = unpack(x)
-        rv = np.where(m_free[:, None], cp[fr, :3], fixed_r.as_rotvec())
-        tt = np.where(m_free[:, None], cp[fr, 3:6], fixed_t)
-        P = pts[op]
-        base = [rv, tt, P]
-        blocks = []  # tiap blok: (n,2,k)
-        for q in (0, 1, 2):
-            cols = []
-            for d in range(3):
-                h = 1e-6
-                lo, hi = [a.copy() for a in base], [a.copy() for a in base]
-                lo[q][:, d] -= h
-                hi[q][:, d] += h
-                cols.append((obs_proj(*hi, f, k1) - obs_proj(*lo, f, k1)) / (2 * h))
-            blocks.append(np.stack(cols, 2))
-        J_cam = np.concatenate([blocks[0], blocks[1]], 2)  # (n,2,6)
-        J_pt = blocks[2]
-        parts = [J_cam, J_pt]
+    def blocks(cam_, X_, ip):
+        """Turunan numerik (beda pusat) per-pengamatan: A (n,2,6) kamera, B (n,2,3) titik, C (n,2,n_intr)."""
+        Ro = rot_per_obs(cam_[:, :3])
+        h = 1e-6
+        A, B = np.zeros((n, 2, 6)), np.zeros((n, 2, 3))
+        for d in range(3):
+            e = np.zeros(3)
+            e[d] = h
+            A[:, :, d] = (project_obs(cam_ + np.r_[e, 0, 0, 0], X_, ip) - project_obs(cam_ - np.r_[e, 0, 0, 0], X_, ip)) / (2 * h)
+            A[:, :, 3 + d] = (project_obs(cam_ + np.r_[0, 0, 0, e], X_, ip, Ro) - project_obs(cam_ - np.r_[0, 0, 0, e], X_, ip, Ro)) / (2 * h)
+            Xp, Xm = X_.copy(), X_.copy()
+            Xp[:, d] += h
+            Xm[:, d] -= h
+            B[:, :, d] = (project_obs(cam_, Xp, ip, Ro) - project_obs(cam_, Xm, ip, Ro)) / (2 * h)
+        A[is_fixed] = 0
+        C = np.zeros((n, 2, n_intr))
         if refine_intr:
-            hf, hk = 1e-2, 1e-6
-            jf = (obs_proj(rv, tt, P, f + hf, k1) - obs_proj(rv, tt, P, f - hf, k1)) / (2 * hf)
-            jk = (obs_proj(rv, tt, P, f, k1 + hk) - obs_proj(rv, tt, P, f, k1 - hk)) / (2 * hk)
-            parts.append(np.stack([jf, jk], 2))
-        Jall = np.concatenate(parts, 2)  # (n,2,k)
-        return csr_matrix((Jall[keep], (jr, jc)), shape=(2 * len(o), len(x0)))
+            C[:, :, 0] = (project_obs(cam_, X_, ip + [1e-2, 0], Ro) - project_obs(cam_, X_, ip - [1e-2, 0], Ro)) / 2e-2
+            C[:, :, 1] = (project_obs(cam_, X_, ip + [0, 1e-6], Ro) - project_obs(cam_, X_, ip - [0, 1e-6], Ro)) / 2e-6
+        return A, B, C
 
-    sol = least_squares(resid, x0, jac=jac, loss="huber", f_scale=2.0, x_scale="jac",
-                        method="trf", max_nfev=max_nfev, ftol=tol, xtol=tol)
-    cp, pts, f, k1 = unpack(sol.x)
+    def robust(r):
+        """Bobot IRLS Huber per pengamatan dan biaya total."""
+        e = np.linalg.norm(r, axis=1)
+        w = np.where(e <= huber, 1.0, np.sqrt(huber / np.maximum(e, 1e-12)))
+        cost = np.where(e <= huber, 0.5 * e ** 2, huber * (e - 0.5 * huber)).sum()
+        return w, cost
+
+    # indeks kolom sisi-kamera tiap pengamatan: kamera bebas 6 kolom + intrinsik
+    cam_cols = np.where(is_fixed[:, None], -1, 6 * fr[:, None] + np.arange(6)[None])
+    int_cols = 6 * nc + np.arange(n_intr)[None, :].repeat(n, 0)
+    all_cols = np.concatenate([cam_cols, int_cols], 1)  # (n, 6+n_intr)
+    S_pt = csr_matrix((np.ones(n), (op, np.arange(n))), shape=(npnt, n))  # jumlah per titik
+
+    r = residual(cam, X, intr_par)
+    w, cost = robust(r)
+    lam = 1e-3
+    for it in range(max_nfev):
+        A, B, C = blocks(cam, X, intr_par)
+        Jc = np.concatenate([A, C], 2) * w[:, None, None]  # (n,2,6+n_intr), sudah berbobot
+        Bw = B * w[:, None, None]
+        rw = r * w[:, None]
+        k = Jc.shape[2]
+        k = Jc.shape[2]
+        # U = sum_i Jc_i^T Jc_i dan gc = sum_i Jc_i^T r_i, disebar ke kolom parameter (kolom -1 = kamera tetap, diabaikan)
+        cols_safe = np.where(all_cols >= 0, all_cols, m)  # kolom dummy m
+        JJ = np.einsum("nka,nkb->nab", Jc, Jc)  # (n,k,k)
+        flat = (cols_safe[:, :, None] * (m + 1) + cols_safe[:, None, :]).ravel()
+        U = np.bincount(flat, JJ.ravel(), (m + 1) * (m + 1)).reshape(m + 1, m + 1)[:m, :m]
+        gc = np.bincount(cols_safe.ravel(), np.einsum("nka,nk->na", Jc, rw).ravel(), m + 1)[:m]
+        V = (S_pt @ np.einsum("nki,nkj->nij", Bw, Bw).reshape(n, 9)).reshape(npnt, 3, 3)
+        gp = (S_pt @ np.einsum("nki,nk->ni", Bw, rw)).reshape(npnt, 3)
+        # W = Jc^T Bw (m x 3*npnt), sparse
+        Wc = np.einsum("nka,nkb->nab", Jc, Bw)  # (n,6+n_intr,3)
+        wr = np.repeat(all_cols[:, :, None], 3, 2)
+        wcc = np.repeat((3 * op)[:, None, None] + np.arange(3)[None, None, :], k, 1)
+        kw = wr >= 0
+        W = csr_matrix((Wc[kw], (wr[kw], wcc[kw])), shape=(m, 3 * npnt))
+        accepted = False
+        for _try in range(8):
+            Vd = V + lam * np.einsum("pii->pi", V)[:, :, None] * np.eye(3)[None] + 1e-12 * np.eye(3)[None]
+            Vinv = np.linalg.inv(Vd)
+            Vinv_b = bsr_matrix((Vinv, np.arange(npnt), np.arange(npnt + 1)), shape=(3 * npnt, 3 * npnt))
+            T = W @ Vinv_b
+            Sred = U + lam * np.diag(np.diag(U)) + 1e-9 * np.eye(m) - (T @ W.T).toarray()
+            rhs = -gc + T @ gp.ravel()
+            try:
+                dc = np.linalg.solve(Sred, rhs)
+            except np.linalg.LinAlgError:
+                lam *= 10
+                continue
+            dp = np.einsum("pij,pj->pi", Vinv, -gp - (W.T @ dc).reshape(npnt, 3))
+            cam_n = cam + dc[:6 * nc].reshape(nc, 6)
+            ip_n = intr_par + (dc[6 * nc:] if n_intr else 0)
+            X_n = X + dp
+            r_n = residual(cam_n, X_n, ip_n)
+            w_n, cost_n = robust(r_n)
+            if cost_n < cost:
+                rel = (cost - cost_n) / max(cost, 1e-12)
+                cam, X, intr_par, r, w, cost = cam_n, X_n, ip_n, r_n, w_n, cost_n
+                lam = max(lam / 3, 1e-9)
+                accepted = True
+                break
+            lam *= 4
+        if not accepted or rel < tol:
+            break
+
     new_poses = {fix_cam: poses[fix_cam]}
     for c in free:
-        new_poses[c] = (cp[fidx[c], :3].copy(), cp[fidx[c], 3:6].copy())
-    new_intr = Intrinsics(f, intr.cx, intr.cy, k1, intr.width, intr.height)
-    r = resid(sol.x).reshape(-1, 2)
-    return new_poses, pts, new_intr, np.linalg.norm(r, axis=1)
+        new_poses[c] = (cam[fidx[c], :3].copy(), cam[fidx[c], 3:6].copy())
+    new_intr = Intrinsics(float(intr_par[0]), intr.cx, intr.cy, float(intr_par[1]), intr.width, intr.height)
+    if not refine_intr:
+        new_intr = Intrinsics(intr.f, intr.cx, intr.cy, intr.k1, intr.width, intr.height)
+    return new_poses, X, new_intr, np.linalg.norm(r, axis=1)
 
 
 def _proj_cam(Xc, f, cx, cy, k1):
@@ -266,28 +387,54 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
         r, t = poses[c]
         return np.hstack([Rotation.from_rotvec(r).as_matrix(), np.reshape(t, (3, 1))])
 
-    def triangulate_new():
-        added = 0
+    und_cache: dict = {}
+
+    def undistorted(c):
+        """Koordinat ternormalisasi seluruh fitur foto c (dihitung sekali per intrinsik)."""
+        key = (intr.f, intr.cx, intr.cy, intr.k1)
+        if und_cache.get("key") != key:
+            und_cache.clear()
+            und_cache["key"] = key
+        if c not in und_cache:
+            und_cache[c] = _undistort(feats[c].xy.astype(np.float64), intr)
+        return und_cache[c]
+
+    def build_img_tracks():
+        it: list[list[int]] = [[] for _ in range(n_img)]
         for ti, tr in enumerate(tracks):
+            for c in tr:
+                it[c].append(ti)
+        return it
+
+    img_tracks = build_img_tracks()
+
+    def triangulate_new(new_cam=None):
+        """Triangulasi track yang belum punya titik. Dengan new_cam: hanya track yang memuat foto itu
+        (track lain tidak berubah sejak percobaan terakhir, jadi hasilnya sama)."""
+        added = 0
+        CM = {c: cam_matrix(c) for c in poses}
+        CC = {c: -CM[c][:, :3].T @ CM[c][:, 3] for c in poses}
+        for ti in (range(len(tracks)) if new_cam is None else img_tracks[new_cam]):
             if ti in point_of_track:
                 continue
+            tr = tracks[ti]
             reg = [c for c in tr if c in poses]
             if len(reg) < 2:
                 continue
-            xs = [_undistort(px(c, tr[c])[None], intr)[0] for c in reg]
-            X = _triangulate_multi([cam_matrix(c) for c in reg], xs)
+            xs = [undistorted(c)[tr[c]] for c in reg]
+            X = _triangulate_multi([CM[c] for c in reg], xs)
             if X is None:
                 continue
-            ok, errs, cs = True, [], []
+            ok, errs = True, []
             for c, x in zip(reg, xs):
-                Xc = cam_matrix(c) @ np.r_[X, 1]
+                Xc = CM[c] @ np.r_[X, 1]
                 if Xc[2] <= 0:
                     ok = False
                     break
                 errs.append(np.linalg.norm(Xc[:2] / Xc[2] - x) * intr.f)
-                cs.append(-cam_matrix(c)[:, :3].T @ cam_matrix(c)[:, 3])
             if not ok or max(errs) > max_reproj_px:
                 continue
+            cs = [CC[c] for c in reg]
             ang = max(_tri_angle(cs[a], cs[b], X[None])[0] for a in range(len(cs)) for b in range(a + 1, len(cs)))
             if ang < min_angle_deg:
                 continue
@@ -310,7 +457,8 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
         P = np.array(pts)
         # tahap antara: iterasi dan toleransi longgar (cukup untuk triangulasi/PnP berikutnya); final: ketat
         poses, P, intr, err = bundle_adjust(intr, poses, P, current_obs(), fix_cam=i0, refine_intr=refine_intr,
-                                            max_nfev=12 if fast else 50, tol=1e-5 if fast else 1e-8)
+                                            max_nfev=10 if fast else 20, tol=1e-5 if fast else 1e-6,
+                                            max_points=8000 if fast else 10000)
         pts[:] = list(P)
         return err
 
@@ -324,7 +472,7 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
         for c in range(n_img):
             if c in poses:
                 continue
-            ids = [ti for ti, tr in enumerate(tracks) if c in tr and ti in point_of_track]
+            ids = [ti for ti in img_tracks[c] if ti in point_of_track]
             if len(ids) >= 12:
                 cand.append((len(ids), c, ids))
         if not cand:
@@ -339,12 +487,13 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
             say(f"Foto {c}: PnP gagal ({0 if inl is None else len(inl)} inlier)")
             feats_skip = c
             tracks = [{k: v for k, v in tr.items() if k != c} for tr in tracks]  # abaikan foto ini
+            img_tracks = build_img_tracks()
             point_of_track = {ti: pi for ti, pi in point_of_track.items() if len(tracks[ti]) >= 2}
             continue
         poses[c] = (rvec.ravel(), tvec.ravel())
-        add = triangulate_new()
-        # BA penuh tiap foto itu O(n^2) untuk n besar: 8 foto pertama selalu, sesudahnya tiap model tumbuh 25%
-        if len(poses) <= 8 or len(poses) >= 1.25 * n_at_ba:
+        add = triangulate_new(c)
+        # BA penuh tiap foto itu O(n^2) untuk n besar: 6 foto pertama selalu, sesudahnya tiap model tumbuh 50%
+        if len(poses) <= 6 or len(poses) >= 1.5 * n_at_ba:
             err = run_ba(refine_intrinsics and len(poses) >= 3, fast=True)
             n_at_ba = len(poses)
             rms_txt = f", RMS {np.sqrt((err ** 2).mean()):.2f}px"
