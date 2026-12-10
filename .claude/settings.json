@@ -1,0 +1,26 @@
+{
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ponytail@ponytail": true,
+    "superpowers@anthropic-plugin-directory": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"ACTIVE FOR THIS ENTIRE SESSION: (1) Caveman mode: activate the caveman skill now. Terse answer-first style, drop fluff, keep every technical fact, code, path and error verbatim. Stay on until the user says stop caveman or normal mode. (2) Superpowers: use the using-superpowers skill as the base workflow. (3) Ponytail: use the ponytail skill on any coding task, smallest change that fully solves the task (full level by default).\"}}'"
+          }
+        ]
+      }
+    ]
+  }
+}
