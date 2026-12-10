@@ -61,10 +61,10 @@ def grid_dsm(xyz: np.ndarray, cell: float | None = None, max_hole_cells: int = 6
     c = ((xyz[:, 0] - lo[0]) / cell).astype(int)
     r = ((hi[1] - xyz[:, 1]) / cell).astype(int)
     key = r * W + c
-    order = np.argsort(key, kind="stable")
+    order = np.lexsort((xyz[:, 2], key))  # urut per sel, lalu per tinggi: median = elemen tengah tiap segmen
     key, z = key[order], xyz[order, 2]
     uniq, start, cnt = np.unique(key, return_index=True, return_counts=True)
-    med = np.array([np.median(z[s:s + n]) for s, n in zip(start, cnt)], np.float32)
+    med = (0.5 * (z[start + (cnt - 1) // 2] + z[start + cnt // 2])).astype(np.float32)
     grid = np.full(H * W, np.nan, np.float32)
     grid[uniq] = med
     grid = grid.reshape(H, W)

@@ -65,14 +65,24 @@ def stereo_pair(rec: Reconstruction, i: int, j: int, path_i: str, path_j: str, s
     return world, cols
 
 
-def dense_points(rec: Reconstruction, paths: dict[int, str], pairs=None, scale: float = 0.25, verbose=print):
-    """Gabungkan titik dense dari pasangan foto berurutan (atau `pairs` yang diberikan)."""
+def dense_points(rec: Reconstruction, paths: dict[int, str], pairs=None, scale: float = 0.25, verbose=print,
+                 workers: int = 2):
+    """Gabungkan titik dense dari pasangan foto berurutan (atau `pairs` yang diberikan).
+
+    Pasangan dikerjakan paralel (OpenCV melepas GIL; SGBM sendiri sudah multi-thread, jadi 2 pekerja cukup)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     ids = sorted(rec.poses)
     pairs = pairs or list(zip(ids[:-1], ids[1:]))
+
+    def one(ij):
+        i, j = ij
+        return stereo_pair(rec, i, j, paths[i], paths[j], scale)
+
     P, C = [], []
-    for i, j in pairs:
-        X, c = stereo_pair(rec, i, j, paths[i], paths[j], scale)
-        verbose(f"  pasangan {i}-{j}: {len(X)} titik dense")
-        P.append(X)
-        C.append(c)
+    with ThreadPoolExecutor(max(1, workers)) as ex:
+        for (i, j), (X, c) in zip(pairs, ex.map(one, pairs)):
+            verbose(f"  pasangan {i}-{j}: {len(X)} titik dense")
+            P.append(X)
+            C.append(c)
     return np.vstack(P), np.vstack(C)

@@ -70,6 +70,17 @@ def test_patch_forces_source():
     assert forced.seam_overlay().shape == forced.rgb.shape
 
 
+def test_tiled_equals_single_block():
+    """Tile kecil (dengan pinggiran feather) harus menghasilkan piksel yang sama dengan satu blok."""
+    rec, imgs, dsm = scene()
+    ring = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+    kw = dict(cell=0.05, patches=[(0, ring)], verbose=lambda s: None)
+    one = orthomosaic(rec, lambda k: imgs[k], dsm, np.eye(3), np.zeros(3), tile=10_000, workers=1, **kw)
+    many = orthomosaic(rec, lambda k: imgs[k], dsm, np.eye(3), np.zeros(3), tile=37, workers=4, **kw)
+    assert (one.label == many.label).all()
+    assert np.abs(one.rgb.astype(int) - many.rgb.astype(int)).max() <= 1
+
+
 def test_cli_ortho_and_patch(tmp_path, capsys):
     from pathlib import Path
 

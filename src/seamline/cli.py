@@ -57,6 +57,9 @@ def cmd_impor(args) -> int:
 
 
 def cmd_fitur(args) -> int:
+    import os
+
+    args.thread = args.thread or os.cpu_count() or 1
     import numpy as np
 
     from .features import Features, detect_features, match_all, select_pairs
@@ -69,19 +72,25 @@ def cmd_fitur(args) -> int:
         return 1
     fdir = p.folder / "work" / "features"
     fdir.mkdir(parents=True, exist_ok=True)
-    feats = []
-    for n, r in enumerate(rows):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(n):
         f = fdir / f"{n:05d}.npz"
         ft = Features.load(str(f)) if f.exists() else None
-        if ft is None or ft.path != r["path"]:
-            ft = detect_features(r["path"])
+        if ft is None or ft.path != rows[n]["path"]:
+            ft = detect_features(rows[n]["path"])
             ft.save(str(f))
-        feats.append(ft)
-        print(f"  [{n + 1}/{len(rows)}] {len(ft)} fitur", end="\r")
+        return ft
+
+    with ThreadPoolExecutor(args.thread) as ex:
+        feats = []
+        for n, ft in enumerate(ex.map(one, range(len(rows)))):
+            feats.append(ft)
+            print(f"  [{n + 1}/{len(rows)}] {len(ft)} fitur", end="\r")
     keys = PhotoMeta.__dataclass_fields__
     metas = [PhotoMeta(**{k: r[k] for k in keys}) for r in rows]
     pairs = select_pairs(metas, k=args.tetangga)
-    res = match_all(feats, pairs)
+    res = match_all(feats, pairs, workers=args.thread)
     p.save_matches([(m.i, m.j, m.n_raw, m.n_inliers) for m in res])
     mdir = p.folder / "work" / "matches"
     mdir.mkdir(parents=True, exist_ok=True)
@@ -353,6 +362,7 @@ def main(argv: list[str] | None = None) -> int:
     i.set_defaults(func=cmd_impor)
     ft = sub.add_parser("fitur", help="deteksi fitur + cocokkan pasangan foto")
     ft.add_argument("folder"); ft.add_argument("--tetangga", type=int, default=8, help="jumlah tetangga GPS per foto")
+    ft.add_argument("--thread", type=int, default=0, help="jumlah thread (0 = semua inti CPU)")
     ft.set_defaults(func=cmd_fitur)
     sf = sub.add_parser("sfm", help="rekonstruksi pose kamera + titik 3D (SfM)")
     sf.add_argument("folder")

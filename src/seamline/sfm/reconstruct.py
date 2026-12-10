@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.sparse import lil_matrix
+from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
 from ..features.detect import Features
@@ -113,7 +113,7 @@ def _triangulate_multi(Ps, xs):
 
 
 # ---------- bundle adjustment ----------
-def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=True, max_nfev=50):
+def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=True, max_nfev=50, tol=1e-8):
     cams = sorted(poses)
     cidx = {c: k for k, c in enumerate(cams)}
     free = [c for c in cams if c != fix_cam]
@@ -155,19 +155,54 @@ def bundle_adjust(intr: Intrinsics, poses, points, obs, fix_cam, refine_intr=Tru
             out[is_fixed] = _proj_cam(Xc, f, intr.cx, intr.cy, k1)
         return (out - uv).ravel()
 
-    S = lil_matrix((2 * len(o), len(x0)), dtype=int)
-    rows = np.arange(len(o))
-    for d in range(2):
-        r = 2 * rows + d
-        for k in range(3):
-            S[r, n_cam_par + 3 * op + k] = 1
-        for k in range(6):
-            m = ~is_fixed
-            S[r[m], 6 * fr[m] + k] = 1
-        for k in range(n_intr):
-            S[r, n_cam_par + 3 * npnt + k] = 1
-    sol = least_squares(resid, x0, jac_sparsity=S, loss="huber", f_scale=2.0, x_scale="jac",
-                        method="trf", max_nfev=max_nfev)
+    # Jacobian sparse: tiap pengamatan hanya bergantung pada 1 kamera (6), 1 titik (3), dan intrinsik (n_intr).
+    # Turunan numerik (beda pusat) dihitung vektor per-pengamatan, bukan lewat evaluasi seluruh residual.
+    m_free = ~is_fixed
+
+    def obs_proj(rv, t, P, f, k1):
+        return _proj_cam(Rotation.from_rotvec(rv).apply(P) + t, f, intr.cx, intr.cy, k1)
+
+    # struktur kolom/baris (tetap sepanjang optimasi)
+    ob = np.arange(len(o))
+    row2 = np.stack([2 * ob, 2 * ob + 1], 1)  # (n,2)
+    cam_cols = np.where(m_free[:, None], 6 * fr[:, None] + np.arange(6)[None], -1)  # (n,6)
+    pt_cols = n_cam_par + 3 * op[:, None] + np.arange(3)[None]  # (n,3)
+    in_cols = n_cam_par + 3 * npnt + np.arange(n_intr)[None, :].repeat(len(o), 0)  # (n,n_intr)
+    all_cols = np.concatenate([cam_cols, pt_cols, in_cols], 1)  # (n, 6+3+n_intr)
+    rr = np.repeat(row2[:, :, None], all_cols.shape[1], 2)  # (n,2,k)
+    cc = np.repeat(all_cols[:, None, :], 2, 1)
+    keep = cc >= 0
+    jr, jc = rr[keep], cc[keep]
+
+    def jac(x):
+        cp, pts, f, k1 = unpack(x)
+        rv = np.where(m_free[:, None], cp[fr, :3], fixed_r.as_rotvec())
+        tt = np.where(m_free[:, None], cp[fr, 3:6], fixed_t)
+        P = pts[op]
+        base = [rv, tt, P]
+        blocks = []  # tiap blok: (n,2,k)
+        for q in (0, 1, 2):
+            cols = []
+            for d in range(3):
+                h = 1e-6
+                lo, hi = [a.copy() for a in base], [a.copy() for a in base]
+                lo[q][:, d] -= h
+                hi[q][:, d] += h
+                cols.append((obs_proj(*hi, f, k1) - obs_proj(*lo, f, k1)) / (2 * h))
+            blocks.append(np.stack(cols, 2))
+        J_cam = np.concatenate([blocks[0], blocks[1]], 2)  # (n,2,6)
+        J_pt = blocks[2]
+        parts = [J_cam, J_pt]
+        if refine_intr:
+            hf, hk = 1e-2, 1e-6
+            jf = (obs_proj(rv, tt, P, f + hf, k1) - obs_proj(rv, tt, P, f - hf, k1)) / (2 * hf)
+            jk = (obs_proj(rv, tt, P, f, k1 + hk) - obs_proj(rv, tt, P, f, k1 - hk)) / (2 * hk)
+            parts.append(np.stack([jf, jk], 2))
+        Jall = np.concatenate(parts, 2)  # (n,2,k)
+        return csr_matrix((Jall[keep], (jr, jc)), shape=(2 * len(o), len(x0)))
+
+    sol = least_squares(resid, x0, jac=jac, loss="huber", f_scale=2.0, x_scale="jac",
+                        method="trf", max_nfev=max_nfev, ftol=tol, xtol=tol)
     cp, pts, f, k1 = unpack(sol.x)
     new_poses = {fix_cam: poses[fix_cam]}
     for c in free:
@@ -270,15 +305,18 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
                     obs.append((c, pi, float(x), float(y)))
         return obs
 
-    def run_ba(refine_intr):
+    def run_ba(refine_intr, fast=False):
         nonlocal poses, intr
         P = np.array(pts)
-        poses, P, intr, err = bundle_adjust(intr, poses, P, current_obs(), fix_cam=i0, refine_intr=refine_intr)
+        # tahap antara: iterasi dan toleransi longgar (cukup untuk triangulasi/PnP berikutnya); final: ketat
+        poses, P, intr, err = bundle_adjust(intr, poses, P, current_obs(), fix_cam=i0, refine_intr=refine_intr,
+                                            max_nfev=12 if fast else 50, tol=1e-5 if fast else 1e-8)
         pts[:] = list(P)
         return err
 
     say(f"Titik awal: {triangulate_new()}")
-    run_ba(False)
+    run_ba(False, fast=True)
+    n_at_ba = len(poses)
 
     # --- registrasi foto lain ---
     while True:
@@ -305,20 +343,33 @@ def reconstruct(feats: list[Features], matches: list[PairMatch], intr: Intrinsic
             continue
         poses[c] = (rvec.ravel(), tvec.ravel())
         add = triangulate_new()
-        err = run_ba(refine_intrinsics and len(poses) >= 3)
-        say(f"Foto {c} terdaftar ({len(inl)} inlier PnP), +{add} titik, RMS {np.sqrt((err ** 2).mean()):.2f}px")
+        # BA penuh tiap foto itu O(n^2) untuk n besar: 8 foto pertama selalu, sesudahnya tiap model tumbuh 25%
+        if len(poses) <= 8 or len(poses) >= 1.25 * n_at_ba:
+            err = run_ba(refine_intrinsics and len(poses) >= 3, fast=True)
+            n_at_ba = len(poses)
+            rms_txt = f", RMS {np.sqrt((err ** 2).mean()):.2f}px"
+        else:
+            rms_txt = ""
+        say(f"Foto {c} terdaftar ({len(inl)} inlier PnP), +{add} titik{rms_txt}")
 
     # --- final: BA bersama intrinsik, buang outlier, ulang ---
     err = run_ba(refine_intrinsics)
+    # buang pengamatan buruk (bukan seluruh titik): satu pengamatan salah tak boleh meracuni titik yang lain
     obs = current_obs()
-    keep = set(pi for (c, pi, *_), e in zip(obs, err) if e < max_reproj_px)
-    bad = [k for k in range(len(pts)) if k not in keep]
-    if bad:
-        for ti in [t for t, p in point_of_track.items() if p in set(bad)]:
+    pt_to_track = {pi: ti for ti, pi in point_of_track.items()}
+    n_bad = 0
+    for (c, pi, *_), e in zip(obs, err):
+        if e >= max_reproj_px:
+            tracks[pt_to_track[pi]].pop(c, None)
+            n_bad += 1
+    for ti in list(point_of_track):
+        if sum(1 for c in tracks[ti] if c in poses) < 2:
             del point_of_track[ti]
-        remap = {old: new for new, old in enumerate(sorted(set(point_of_track.values())))}
+    remap = {old: new for new, old in enumerate(sorted(set(point_of_track.values())))}
+    if len(remap) != len(pts):
         pts[:] = [pts[old] for old in sorted(remap)]
         point_of_track = {t: remap[p] for t, p in point_of_track.items()}
+    if n_bad:
         err = run_ba(refine_intrinsics)
     obs = current_obs()
     rms = float(np.sqrt((err ** 2).mean()))

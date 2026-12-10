@@ -50,3 +50,12 @@ def test_real_photos_sfm(tmp_path):
     z = np.load(tmp_path / "p" / "work" / "sfm.npz")
     assert len(z["ids"]) == 4 and float(z["rms"]) < 1.5 and len(z["points"]) > 1000
     assert z["intr"][0] == pytest.approx(3666.67, rel=1e-3)  # kalibrasi DJI dipakai apa adanya
+
+
+def test_gross_outlier_observation_does_not_poison_rms():
+    """Regresi: satu pengamatan salah (mis. titik jatuh di belakang kamera) tak boleh menaikkan RMS akhir."""
+    intr, feats, matches, _ = synthetic(n_cams=5, n_pts=300, noise=0.2, seed=3)
+    # sisipkan kecocokan salah pada foto terakhir: fitur 0 dipindah jauh dari posisinya
+    feats[4].xy[0] += np.array([900.0, -600.0], np.float32)
+    rec = reconstruct(feats, matches, Intrinsics(f=2000.0, cx=1000.0, cy=750.0, width=2000, height=1500), verbose=lambda s: None)
+    assert len(rec.poses) == 5 and rec.rms_px < 1.0
